@@ -38,33 +38,42 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     p.fillRect(rect(), QColor("#bbada0"));
 
     const int N = m_game->size();
-    const int margin = 14;
-    int cell = (std::min(width(), height()) - margin*(N+1)) / N;
+    const int side = std::min(width(), height());
+    const int margin = std::clamp(side / (N * 8), 1, 14);
+    const int cell = (side - margin * (N + 1)) / N;
+    if (cell <= 0) {
+        return;
+    }
+    const int grid = cell * N + margin * (N + 1);
+    const int xOrigin = (width() - grid) / 2 + margin;
+    const int yOrigin = (height() - grid) / 2 + margin;
+    const int radius = std::min(10, cell / 5);
 
     QFont base = font();
     base.setBold(true);
 
     for (int r=0; r<N; ++r) {
         for (int c=0; c<N; ++c) {
-            int x = margin + c*(cell+margin);
-            int y = margin + r*(cell+margin);
+            int x = xOrigin + c * (cell + margin);
+            int y = yOrigin + r * (cell + margin);
             QRect tileRect(x, y, cell, cell);
 
             int val = m_game->at(r,c);
 
             p.setPen(Qt::NoPen);
             p.setBrush(tileColor(val));
-            p.drawRoundedRect(tileRect, 10, 10);
+            p.drawRoundedRect(tileRect, radius, radius);
 
             if (val != 0) {
                 p.setPen(textColor(val));
 
-                int fs = (val < 100) ? cell/3 : (val < 1000 ? cell/4 : cell/5);
+                const auto text = QString::number(val);
+                const int digits = static_cast<int>(text.size());
+                const int fontSize = std::min(cell * 2 / 3, cell * 2 / (digits + 1));
                 QFont f = base;
-                f.setPointSize(fs);
+                f.setPixelSize(std::max(1, fontSize));
                 p.setFont(f);
-
-                p.drawText(tileRect, Qt::AlignCenter, QString::number(val));
+                p.drawText(tileRect, Qt::AlignCenter, text);
             }
         }
     }

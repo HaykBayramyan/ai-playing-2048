@@ -1,4 +1,4 @@
-QT       += core gui
+QT       += core gui concurrent
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
@@ -11,6 +11,7 @@ CONFIG += c++17
 SOURCES += \
     ai2048.cpp \
     boardwidget.cpp \
+    checkpoint.cpp \
     game2048.cpp \
     main.cpp \
     mainwindow.cpp \
@@ -19,6 +20,7 @@ SOURCES += \
 HEADERS += \
     ai2048.h \
     boardwidget.h \
+    checkpoint.h \
     game2048.h \
     mainwindow.h \
     populationwindow.h

@@ -1,21 +1,14 @@
 #ifndef AI2048_H
 #define AI2048_H
 
-#include <vector>
-#include <string>
 #include "game2048.h"
-
-enum class Direction {
-    Left,
-    Right,
-    Up,
-    Down
-};
+#include <atomic>
+#include <vector>
 
 struct Weights {
     double wEmpty     = 200.0;
     double wMonotonic = 50.0;
-    double wSmooth    = -3.0;
+    double wSmooth    = 3.0;
     double wCornerMax = 10000.0;
     double wMerge     = 100.0;
 };
@@ -43,6 +36,7 @@ struct Individual {
 };
 
 using Population = std::vector<Individual>;
+using GameSeeds = std::vector<std::uint32_t>;
 
 Weights randomWeights();
 void mutateWeights(Weights& w, double rate = 0.1);
@@ -54,13 +48,12 @@ void evaluatePopulation(Population& pop,
                         int maxMoves = 1000,
                         int threadCount = 0);
 
-bool savePopulation(const Population& pop,
-                    int generation,
-                    const std::string& filePath);
+GameSeeds randomGameSeeds(int games);
 
-Population loadPopulation(const std::string& filePath,
-                          int expectedSize,
-                          int& outGeneration);
+void evaluatePopulation(Population& pop,
+                        const GameSeeds& seeds,
+                        int maxMoves,
+                        const std::atomic_bool* cancelled = nullptr);
 
 Population evolve(const Population& pop,
                   double eliteRate = 0.1,

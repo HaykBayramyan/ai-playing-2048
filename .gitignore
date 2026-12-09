@@ -1,0 +1,9 @@
+/build*/
+/Makefile
+/.qmake.stash
+/.qmake.cache
+/*.o
+/moc_*.cpp
+/game-2048
+/game-2048.exe
+/population_state.txt

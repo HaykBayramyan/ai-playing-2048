@@ -1,10 +1,16 @@
 #include "game2048.h"
 #include <algorithm>
+#include <stdexcept>
 
 Game2048::Game2048(int size)
-    : m_n(size), m_score(0), m_board(size, std::vector<int>(size, 0)) {
-    std::random_device rd;
-    m_rng.seed(rd());
+    : Game2048(size, std::random_device{}()) {}
+
+Game2048::Game2048(int size, std::uint32_t seed)
+    : m_n(size), m_score(0), m_rng(seed) {
+    if (size < 1) {
+        throw std::invalid_argument("board size must be positive");
+    }
+    m_board.assign(size, std::vector<int>(size, 0));
     reset();
 }
 
@@ -43,55 +49,43 @@ bool Game2048::slideAndMergeRowLeft(std::vector<int>& row) {
     return changed;
 }
 
-bool Game2048::moveLeft() {
-    bool changed = false;
-    for (auto& row : m_board)
-        changed |= slideAndMergeRowLeft(row);
-
-    if (changed) spawnRandomTile();
-    return changed;
+bool Game2048::move(Direction direction) {
+    if (!slide(direction)) {
+        return false;
+    }
+    spawnRandomTile();
+    return true;
 }
 
-bool Game2048::moveRight() {
-    bool changed = false;
-    for (auto& row : m_board) {
-        std::reverse(row.begin(), row.end());
-        changed |= slideAndMergeRowLeft(row);
-        std::reverse(row.begin(), row.end());
+std::optional<Game2048> Game2048::previewMove(Direction direction) const {
+    Game2048 preview = *this;
+    if (!preview.slide(direction)) {
+        return std::nullopt;
     }
-    if (changed) spawnRandomTile();
-    return changed;
+    return preview;
 }
 
-bool Game2048::moveUp() {
+bool Game2048::slide(Direction direction) {
+    const bool vertical = direction == Direction::Up || direction == Direction::Down;
+    const bool reversed = direction == Direction::Right || direction == Direction::Down;
     bool changed = false;
-    for (int c = 0; c < m_n; ++c) {
-        std::vector<int> col(m_n);
-        for (int r = 0; r < m_n; ++r) col[r] = m_board[r][c];
+    std::vector<int> line(m_n);
 
-        bool colChanged = slideAndMergeRowLeft(col);
-        changed |= colChanged;
+    for (int i = 0; i < m_n; ++i) {
+        auto tile = [&](int position) -> int& {
+            const int j = reversed ? m_n - 1 - position : position;
+            return vertical ? m_board[j][i] : m_board[i][j];
+        };
+        for (int j = 0; j < m_n; ++j) {
+            line[j] = tile(j);
+        }
 
-        for (int r = 0; r < m_n; ++r) m_board[r][c] = col[r];
+        changed |= slideAndMergeRowLeft(line);
+
+        for (int j = 0; j < m_n; ++j) {
+            tile(j) = line[j];
+        }
     }
-    if (changed) spawnRandomTile();
-    return changed;
-}
-
-bool Game2048::moveDown() {
-    bool changed = false;
-    for (int c = 0; c < m_n; ++c) {
-        std::vector<int> col(m_n);
-        for (int r = 0; r < m_n; ++r) col[r] = m_board[r][c];
-        std::reverse(col.begin(), col.end());
-
-        bool colChanged = slideAndMergeRowLeft(col);
-        changed |= colChanged;
-
-        std::reverse(col.begin(), col.end());
-        for (int r = 0; r < m_n; ++r) m_board[r][c] = col[r];
-    }
-    if (changed) spawnRandomTile();
     return changed;
 }
 

@@ -1,55 +1,62 @@
 #pragma once
 
-#include <QWidget>
-#include <vector>
-#include <memory>
-
-#include "game2048.h"
 #include "boardwidget.h"
-#include "ai2048.h"
+#include "checkpoint.h"
+#include <QFutureWatcher>
+#include <QWidget>
+#include <memory>
+#include <vector>
 
-class QTimer;
+class QCloseEvent;
 class QLabel;
+class QTimer;
 
-class PopulationWindow : public QWidget
-{
+class PopulationWindow : public QWidget {
     Q_OBJECT
+
 public:
     explicit PopulationWindow(QWidget* parent = nullptr);
-    ~PopulationWindow() override = default;
+    ~PopulationWindow() override;
+
+signals:
+    void championUpdated(const Weights& weights);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private slots:
     void stepAll();
-    void nextGeneration();
+    void finishEvaluation();
 
 private:
     struct Agent {
         std::unique_ptr<Game2048> game;
-        Weights      weights;
-        BoardWidget* boardWidget = nullptr;
-        QLabel*      scoreLabel  = nullptr;
-
-        int          steps       = 0;
-        int          bestScore   = 0;
-        int          bestMoves   = 0;
-        bool         finished    = false;
+        BoardWidget* board = nullptr;
+        QLabel* score = nullptr;
+        int moves = 0;
+        bool finished = false;
     };
 
-    void setPopulation(const Population& pop, int generation);
+    struct Evaluation {
+        Population population;
+        Individual champion;
+        double trainingScore;
+        double validationScore;
+    };
 
-    static constexpr int Count = 40;
-    static constexpr int Rows  = 5;
-    static constexpr int Cols  = 8;
+    void startGeneration();
+    void startEvaluation();
 
-    static constexpr const char* SaveFileName = "population_state.txt";
+    static constexpr int Rows = 5;
+    static constexpr int Cols = 8;
+    static_assert(Rows * Cols == TrainingPopulationSize);
 
     std::vector<Agent> m_agents;
-
-    QTimer*            m_stepTimer      = nullptr;
-    QTimer*            m_gaTimer        = nullptr;
-    Population         m_population;
-    int                m_generation     = 0;
-    QLabel*            m_generationLabel = nullptr;
-
-    bool               m_waitingNextGen = false;
+    QTimer* m_stepTimer;
+    QLabel* m_generationLabel;
+    QLabel* m_statusLabel;
+    QFutureWatcher<std::optional<Evaluation>> m_evaluation;
+    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
+    TrainingCheckpoint m_checkpoint;
+    GameSeeds m_trainingSeeds;
 };

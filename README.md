@@ -37,8 +37,10 @@ genetic algorithms.
 ### AI Approach
 - Each agent evaluates the board state using heuristic features
 - A population of agents is trained over multiple generations
-- Agents are evaluated based on score and game progress
-- Better-performing agents are selected and evolved for the next generation
+- Each generation ranks agents by mean score across 10 games. Every agent plays the same set of seeds.
+- The top agent is compared with the saved champion on 10 separate validation seeds.
+- The champion is saved in `population_state.txt` and is used for AI moves on the main board.
+- Closing the population window stops training. Reopening it resumes from the last saved generation.
 
 This mode demonstrates:
 - algorithmic thinking
@@ -51,24 +53,29 @@ This mode demonstrates:
 ## Controls
 - Manual play: Arrow keys or W / A / S / D
 - Restart game: "New Game" button
-- Enable AI training mode via the application interface
+- Play one AI move with **E**
+- Click **Show GA population** to start training
 
 ---
 
 ## Project Layout
-├── Game2048.h / Game2048.cpp
+├── game2048.h / game2048.cpp
 
-├── BoardWidget.h / BoardWidget.cpp
+├── boardwidget.h / boardwidget.cpp
 
-├── MainWindow.h / MainWindow.cpp
+├── mainwindow.h / mainwindow.cpp
 
-├── PopulationWindow.h / PopulationWindow.cpp
+├── populationwindow.h / populationwindow.cpp
 
 ├── ai2048.h / ai2048.cpp
 
 ├── main.cpp
 
+├── checkpoint.h / checkpoint.cpp
+
 ├── game-2048.pro
+
+├── tests/
 
 └── .gitignore
 
@@ -108,6 +115,18 @@ qmake6 game-2048.pro
 make -j$(nproc)
 ./game-2048
 ```
+### Regression tests
+
+From the repository root, run the tests in a separate build directory.
+
+```bash
+mkdir -p build-tests
+cd build-tests
+qmake ../tests/review-tests.pro  # Use qmake6 with Qt 6.
+make -j$(nproc)
+QT_QPA_PLATFORM=offscreen ./review-tests
+```
+
 ---
 
 ## Purpose

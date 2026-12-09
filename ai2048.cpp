@@ -3,9 +3,7 @@
 #include <algorithm>
 #include <random>
 #include <future>
-#include <mutex>
-#include <fstream>
-#include <sstream>
+#include <limits>
 #include <thread>
 
 static int countEmpty(const Game2048& g) {
@@ -122,147 +120,153 @@ double evaluateBoard(const Game2048& game, const Weights& w)
     return score;
 }
 
-static bool tryMove(Game2048& g, Direction dir) {
-    switch (dir) {
-    case Direction::Left:  return g.moveLeft();
-    case Direction::Right: return g.moveRight();
-    case Direction::Up:    return g.moveUp();
-    case Direction::Down:  return g.moveDown();
-    }
-    return false;
-}
-
 Direction chooseMove(const Game2048& game, const Weights& w)
 {
-    Direction dirs[] = {
-        Direction::Left,
-        Direction::Right,
-        Direction::Up,
-        Direction::Down
+    constexpr Direction dirs[] = {
+        Direction::Left, Direction::Right, Direction::Up, Direction::Down
     };
 
-    double bestScore = -1e100;
+    double bestScore = -std::numeric_limits<double>::infinity();
     Direction bestDir = Direction::Left;
+    bool foundMove = false;
 
-    for (Direction d : dirs) {
-        Game2048 tmp = game;
-        if (!tryMove(tmp, d)) {
+    for (Direction direction : dirs) {
+        const auto preview = game.previewMove(direction);
+        if (!preview) {
             continue;
         }
 
-        double s = evaluateBoard(tmp, w);
-        if (s > bestScore) {
-            bestScore = s;
-            bestDir = d;
+        const double score = evaluateBoard(*preview, w);
+        if (!foundMove || score > bestScore) {
+            bestScore = score;
+            bestDir = direction;
+            foundMove = true;
         }
     }
-
     return bestDir;
+}
+
+static bool isCancelled(const std::atomic_bool* cancelled) {
+    return cancelled && cancelled->load(std::memory_order_relaxed);
+}
+
+static int runGame(Game2048& game, const Weights& w, int maxMoves, int& moves,
+                   const std::atomic_bool* cancelled = nullptr)
+{
+    moves = 0;
+    while (!isCancelled(cancelled) && moves < maxMoves && !game.isGameOver()) {
+        if (!game.move(chooseMove(game, w))) {
+            break;
+        }
+        ++moves;
+    }
+    return game.score();
 }
 
 double playOneGame(const Weights& w, int maxMoves, int* outMoves)
 {
-    Game2048 g;
+    Game2048 game;
     int moves = 0;
-
-    while (!g.isGameOver() && moves < maxMoves) {
-        Direction d = chooseMove(g, w);
-
-        bool moved = false;
-        switch (d) {
-        case Direction::Left:  moved = g.moveLeft();  break;
-        case Direction::Right: moved = g.moveRight(); break;
-        case Direction::Up:    moved = g.moveUp();    break;
-        case Direction::Down:  moved = g.moveDown();  break;
-        }
-
-        if (!moved) {
-            break;
-        }
-
-        ++moves;
-    }
-
+    const int score = runGame(game, w, maxMoves, moves);
     if (outMoves) {
         *outMoves = moves;
     }
+    return score;
+}
 
-    return static_cast<double>(g.score());
+GameSeeds randomGameSeeds(int games)
+{
+    std::random_device source;
+    GameSeeds seeds;
+    for (int i = 0; i < games; ++i) {
+        // The upper half of the seed space is reserved for validation.
+        seeds.push_back(source() & 0x7fffffffU);
+    }
+    return seeds;
+}
+
+struct Fitness {
+    double total = 0.0;
+    double bestScore = 0.0;
+    int bestMoves = 0;
+
+    void updateBest(double score, int moves) {
+        if (score > bestScore || (score == bestScore && moves > bestMoves)) {
+            bestScore = score;
+            bestMoves = moves;
+        }
+    }
+};
+
+static Fitness scoreGames(const Weights& w, const GameSeeds& seeds, int maxMoves,
+                          std::size_t start, std::size_t end,
+                          const std::atomic_bool* cancelled = nullptr)
+{
+    Fitness fitness;
+    for (std::size_t i = start; i < end && !isCancelled(cancelled); ++i) {
+        Game2048 game(4, seeds[i]);
+        int moves = 0;
+        const int score = runGame(game, w, maxMoves, moves, cancelled);
+        fitness.total += score;
+        fitness.updateBest(score, moves);
+    }
+    return fitness;
+}
+
+static Fitness scoreGamesParallel(const Weights& w, const GameSeeds& seeds, int maxMoves,
+                                  int threadCount)
+{
+    const std::size_t workers = threadCount > 0
+        ? static_cast<unsigned>(threadCount)
+        : std::max(1u, std::thread::hardware_concurrency());
+    const std::size_t tasks = std::min(seeds.size(), workers);
+    if (tasks <= 1) {
+        return scoreGames(w, seeds, maxMoves, 0, seeds.size());
+    }
+
+    std::vector<std::future<Fitness>> futures;
+    futures.reserve(tasks);
+    for (std::size_t i = 0; i < tasks; ++i) {
+        const std::size_t start = seeds.size() * i / tasks;
+        const std::size_t end = seeds.size() * (i + 1) / tasks;
+        futures.emplace_back(std::async(std::launch::async, [&, start, end] {
+            return scoreGames(w, seeds, maxMoves, start, end);
+        }));
+    }
+
+    Fitness fitness;
+    for (auto& future : futures) {
+        const auto result = future.get();
+        fitness.total += result.total;
+        fitness.updateBest(result.bestScore, result.bestMoves);
+    }
+    return fitness;
 }
 
 double evaluateFitness(const Weights& w, int games, int maxMoves,
-                       double& outBestScore, int& outBestMoves,
-                       int threadCount)
+                       double& outBestScore, int& outBestMoves, int threadCount)
 {
-    double total = 0.0;
-    outBestScore = 0.0;
-    outBestMoves = 0;
+    const auto seeds = randomGameSeeds(games);
+    const auto result = scoreGamesParallel(w, seeds, maxMoves, threadCount);
+    outBestScore = result.bestScore;
+    outBestMoves = result.bestMoves;
+    return seeds.empty() ? 0.0 : result.total / static_cast<double>(seeds.size());
+}
 
-    const int workers = (threadCount > 0)
-        ? threadCount
-        : std::max(1u, std::thread::hardware_concurrency());
-
-    const int tasks = std::max(1, std::min(games, workers));
-    const int baseCount = games / tasks;
-    const int remainder = games % tasks;
-
-    std::mutex aggMutex;
-    std::vector<std::future<void>> futures;
-    futures.reserve(tasks);
-
-    int start = 0;
-    for (int i = 0; i < tasks; ++i) {
-        int count = baseCount + (i < remainder ? 1 : 0);
-        int taskStart = start;
-        int taskEnd   = start + count;
-        start = taskEnd;
-
-        futures.emplace_back(std::async(std::launch::async,
-            [&, taskStart, taskEnd]() {
-                double localTotal = 0.0;
-                double localBestScore = 0.0;
-                int    localBestMoves = 0;
-
-                for (int idx = taskStart; idx < taskEnd; ++idx) {
-                    (void)idx; // suppress unused warning
-                    int moves = 0;
-                    double score = playOneGame(w, maxMoves, &moves);
-
-                    localTotal += score;
-                    if (score > localBestScore) {
-                        localBestScore = score;
-                        localBestMoves = moves;
-                    }
-                }
-
-                std::scoped_lock lock(aggMutex);
-                total += localTotal;
-                if (localBestScore > outBestScore) {
-                    outBestScore = localBestScore;
-                    outBestMoves = localBestMoves;
-                }
-            }
-        ));
-    }
-
-    for (auto& f : futures) {
-        f.get();
-    }
-
-    return (games > 0) ? (total / games) : 0.0;
+static std::mt19937& evolutionRng() {
+    static thread_local std::mt19937 rng(std::random_device{}());
+    return rng;
 }
 
 static double rnd(double a, double b) {
-    static std::mt19937 rng(std::random_device{}());
-    std::uniform_real_distribution<double> dist(a, b);
-    return dist(rng);
+    return std::uniform_real_distribution<double>(a, b)(evolutionRng());
 }
 
 Weights randomWeights() {
     Weights w;
     w.wEmpty     = rnd(50, 300);
     w.wMonotonic = rnd(10, 100);
-    w.wSmooth    = rnd(-10, -1);
+    w.wSmooth    = rnd(1, 10);
     w.wCornerMax = rnd(5000, 20000);
     w.wMerge     = rnd(10, 200);
     return w;
@@ -272,7 +276,7 @@ void mutateWeights(Weights& w, double rate)
 {
     if (rnd(0,1) < rate) w.wEmpty     += rnd(-20, 20);
     if (rnd(0,1) < rate) w.wMonotonic += rnd(-10, 10);
-    if (rnd(0,1) < rate) w.wSmooth    += rnd(-3, 3);
+    if (rnd(0,1) < rate) w.wSmooth     = std::max(0.0, w.wSmooth + rnd(-3, 3));
     if (rnd(0,1) < rate) w.wCornerMax += rnd(-2000, 2000);
     if (rnd(0,1) < rate) w.wMerge     += rnd(-20, 20);
 }
@@ -302,23 +306,33 @@ Population createInitialPopulation(int size)
 
 Population evolve(const Population& pop, double eliteRate, double mutationRate)
 {
-    int size = (int)pop.size();
-    int eliteCount = std::max(1, int(size * eliteRate));
+    if (pop.size() <= 1) {
+        return pop;
+    }
+    const std::size_t size = pop.size();
+    const double rate = std::isfinite(eliteRate) ? std::clamp(eliteRate, 0.0, 1.0) : 0.0;
+    const auto eliteCount = std::max(std::size_t{1},
+        static_cast<std::size_t>(static_cast<double>(size) * rate));
 
     Population newPop;
     newPop.reserve(size);
 
     Population sorted = pop;
     std::sort(sorted.begin(), sorted.end(),
-              [](auto& a, auto& b){ return a.fitness > b.fitness; });
+              [](const auto& a, const auto& b) { return a.fitness > b.fitness; });
 
-    for (int i = 0; i < eliteCount; ++i)
+    for (std::size_t i = 0; i < eliteCount; ++i) {
         newPop.push_back(sorted[i]);
+    }
 
-    while ((int)newPop.size() < size)
-    {
-        const Individual& p1 = sorted[rnd(0,1) < 0.5 ? 0 : (int)rnd(1, sorted.size()-1)];
-        const Individual& p2 = sorted[rnd(0,1) < 0.5 ? 0 : (int)rnd(1, sorted.size()-1)];
+    std::uniform_int_distribution<std::size_t> otherParent(1, size - 1);
+    const auto pickParent = [&]() -> const Individual& {
+        return sorted[rnd(0, 1) < 0.5 ? 0 : otherParent(evolutionRng())];
+    };
+
+    while (newPop.size() < size) {
+        const Individual& p1 = pickParent();
+        const Individual& p2 = pickParent();
 
         Individual child;
         child.w = crossover(p1.w, p2.w);
@@ -333,93 +347,28 @@ Population evolve(const Population& pop, double eliteRate, double mutationRate)
     return newPop;
 }
 
+static void storeFitness(Individual& individual, const Fitness& result, const GameSeeds& seeds) {
+    individual.fitness = seeds.empty() ? 0.0 : result.total / static_cast<double>(seeds.size());
+    individual.bestScore = result.bestScore;
+    individual.bestMoves = result.bestMoves;
+}
+
 void evaluatePopulation(Population& pop, int games, int maxMoves, int threadCount)
 {
-    for (auto& ind : pop) {
-        double bestScore = 0.0;
-        int    bestMoves = 0;
-
-        ind.fitness = evaluateFitness(ind.w,
-                                      games,
-                                      maxMoves,
-                                      bestScore,
-                                      bestMoves,
-                                      threadCount);
-
-        ind.bestScore = bestScore;
-        ind.bestMoves = bestMoves;
+    const auto seeds = randomGameSeeds(games);
+    for (auto& individual : pop) {
+        storeFitness(individual, scoreGamesParallel(individual.w, seeds, maxMoves, threadCount), seeds);
     }
 }
 
-static void writeIndividual(std::ostream& os, const Individual& ind)
+void evaluatePopulation(Population& pop, const GameSeeds& seeds, int maxMoves,
+                        const std::atomic_bool* cancelled)
 {
-    os << ind.w.wEmpty << ' '
-       << ind.w.wMonotonic << ' '
-       << ind.w.wSmooth << ' '
-       << ind.w.wCornerMax << ' '
-       << ind.w.wMerge << ' '
-       << ind.fitness << ' '
-       << ind.bestScore << ' '
-       << ind.bestMoves << '\n';
-}
-
-bool savePopulation(const Population& pop, int generation, const std::string& filePath)
-{
-    std::ofstream ofs(filePath, std::ios::out | std::ios::trunc);
-    if (!ofs.is_open()) return false;
-
-    ofs << generation << '\n';
-    ofs << pop.size() << '\n';
-    for (const auto& ind : pop) {
-        writeIndividual(ofs, ind);
+    for (auto& individual : pop) {
+        const auto result = scoreGames(individual.w, seeds, maxMoves, 0, seeds.size(), cancelled);
+        if (isCancelled(cancelled)) {
+            return;
+        }
+        storeFitness(individual, result, seeds);
     }
-    return true;
-}
-
-static bool readIndividual(std::istream& is, Individual& ind)
-{
-    return static_cast<bool>(is >> ind.w.wEmpty
-                               >> ind.w.wMonotonic
-                               >> ind.w.wSmooth
-                               >> ind.w.wCornerMax
-                               >> ind.w.wMerge
-                               >> ind.fitness
-                               >> ind.bestScore
-                               >> ind.bestMoves);
-}
-
-Population loadPopulation(const std::string& filePath, int expectedSize, int& outGeneration)
-{
-    std::ifstream ifs(filePath);
-    if (!ifs.is_open()) {
-        outGeneration = 0;
-        return createInitialPopulation(expectedSize);
-    }
-
-    int generation = 0;
-    int size = 0;
-    if (!(ifs >> generation)) {
-        outGeneration = 0;
-        return createInitialPopulation(expectedSize);
-    }
-    if (!(ifs >> size) || size <= 0) {
-        outGeneration = generation;
-        return createInitialPopulation(expectedSize);
-    }
-
-    Population pop;
-    pop.reserve(size);
-    for (int i = 0; i < size; ++i) {
-        Individual ind;
-        if (!readIndividual(ifs, ind)) break;
-        pop.push_back(ind);
-    }
-
-    if ((int)pop.size() != size) {
-        outGeneration = generation;
-        return createInitialPopulation(expectedSize);
-    }
-
-    outGeneration = generation;
-    return pop;
 }
