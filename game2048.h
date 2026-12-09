@@ -1,16 +1,23 @@
 #pragma once
-#include <vector>
+#include <cstdint>
+#include <optional>
 #include <random>
+#include <vector>
+
+enum class Direction { Left, Right, Up, Down };
 
 class Game2048 {
 public:
     Game2048(int size = 4);
+    Game2048(int size, std::uint32_t seed);
 
     void reset();
-    bool moveLeft();
-    bool moveRight();
-    bool moveUp();
-    bool moveDown();
+    bool move(Direction direction);
+    bool moveLeft() { return move(Direction::Left); }
+    bool moveRight() { return move(Direction::Right); }
+    bool moveUp() { return move(Direction::Up); }
+    bool moveDown() { return move(Direction::Down); }
+    std::optional<Game2048> previewMove(Direction direction) const;
 
     bool isWin() const;
     bool isGameOver() const;
@@ -27,6 +34,7 @@ private:
 
     std::mt19937 m_rng;
 
+    bool slide(Direction direction);
     void spawnRandomTile();
     bool canMergeOrMove() const;
     bool slideAndMergeRowLeft(std::vector<int>& row);

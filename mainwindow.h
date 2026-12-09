@@ -1,6 +1,9 @@
 #pragma once
+#include "ai2048.h"
 #include <QMainWindow>
+#include <QPointer>
 
+class QCloseEvent;
 class QLabel;
 class QPushButton;
 class BoardWidget;
@@ -14,6 +17,7 @@ public:
     ~MainWindow() override;
 
 protected:
+    void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
@@ -25,5 +29,6 @@ private:
     QLabel* m_scoreLabel = nullptr;
     QPushButton* m_resetBtn = nullptr;
     bool m_winShown = false;
-    PopulationWindow* m_populationWindow = nullptr;
+    QPointer<PopulationWindow> m_populationWindow;
+    Weights m_aiWeights;
 };

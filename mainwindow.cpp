@@ -1,14 +1,16 @@
 #include "mainwindow.h"
-#include "ai2048.h"
 #include "populationwindow.h"
 #include "boardwidget.h"
+#include "checkpoint.h"
 #include "game2048.h"
+#include <QCloseEvent>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QKeyEvent>
 #include <QMessageBox>
+#include <QShortcut>
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
@@ -17,7 +19,6 @@ MainWindow::MainWindow(QWidget* parent)
     , m_scoreLabel(nullptr)
     , m_resetBtn(nullptr)
     , m_winShown(false)
-    , m_populationWindow(nullptr)
 {
     auto* central = new QWidget(this);
     auto* root = new QVBoxLayout(central);
@@ -47,18 +48,29 @@ MainWindow::MainWindow(QWidget* parent)
         );
     top->addWidget(m_resetBtn);
 
-    connect(gaButton, &QPushButton::clicked, this, [this] {
-        if (!m_populationWindow) {
-            m_populationWindow = new PopulationWindow();
-        }
+    TrainingCheckpoint checkpoint;
+    if (loadCheckpoint(TrainingCheckpointFile, TrainingPopulationSize, checkpoint)
+            == CheckpointStatus::Loaded && checkpoint.champion) {
+        m_aiWeights = checkpoint.champion->w;
+    }
 
-        // Полноэкранный режим
+    connect(gaButton, &QPushButton::clicked, this, [this] {
+        if (!m_populationWindow || !m_populationWindow->isVisible()) {
+            m_populationWindow = new PopulationWindow(this);
+            connect(m_populationWindow, &PopulationWindow::championUpdated, this,
+                    [this](const Weights& weights) { m_aiWeights = weights; });
+        }
         m_populationWindow->showFullScreen();
         m_populationWindow->raise();
         m_populationWindow->activateWindow();
     });
 
-
+    auto* aiShortcut = new QShortcut(QKeySequence(Qt::Key_E), this);
+    connect(aiShortcut, &QShortcut::activated, this, [this] {
+        if (!m_game->isGameOver() && m_game->move(chooseMove(*m_game, m_aiWeights))) {
+            refreshUI();
+        }
+    });
 
     m_board = new BoardWidget(m_game);
 
@@ -80,6 +92,13 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow() {
     delete m_game;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    for (auto* window : findChildren<PopulationWindow*>(QString(), Qt::FindDirectChildrenOnly)) {
+        window->close();
+    }
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::refreshUI() {
@@ -124,17 +143,6 @@ void MainWindow::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_S:
         moved = m_game->moveDown();
         break;
-    case Qt::Key_Space: {
-        Weights w;
-        Direction d = chooseMove(*m_game, w);
-        switch (d) {
-        case Direction::Left:  moved = m_game->moveLeft();  break;
-        case Direction::Right: moved = m_game->moveRight(); break;
-        case Direction::Up:    moved = m_game->moveUp();    break;
-        case Direction::Down:  moved = m_game->moveDown();  break;
-        }
-        break;
-    }
     default:
         QMainWindow::keyPressEvent(e);
         return;
